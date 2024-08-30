@@ -97,6 +97,7 @@ parse_arguments :: proc(args: []string) -> (cliargs: map[CLIFlagType]CLIFlag) {
 
 	for arg in args {
 		arg_name_and_value, err := s.split(arg, ":")
+		if err != nil {continue}
 		name := arg_name_and_value[0]
 
 		if name[0] == '-' {

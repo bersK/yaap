@@ -14,6 +14,7 @@ package game
 import "core:fmt"
 import "core:math"
 import "core:strings"
+import "utils"
 import rl "vendor:raylib"
 
 import diag "dialog"
@@ -261,8 +262,8 @@ draw_atlas_settings_and_preview :: proc() {
 		// rl.GuiLine({y = elements_height, width = left_half_rect.width}, "Actions")
 		// elements_height += small_offset
 
-		actions_label_y := elements_height
 		{
+			actions_label_y := elements_height
 			defer rl.GuiGroupBox(
 				 {
 					x = small_offset / 2,
@@ -286,6 +287,7 @@ draw_atlas_settings_and_preview :: proc() {
 				g_mem.should_open_file_dialog = true
 				g_mem.source_location_type = .SourceFiles
 			}
+
 			if rl.GuiButton(
 				    {
 					   x = left_half_rect.width / 2,
@@ -312,6 +314,7 @@ draw_atlas_settings_and_preview :: proc() {
 			   ) {
 				g_mem.should_render_atlas = true
 			}
+
 			if rl.GuiButton(
 				    {
 					   x = left_half_rect.width / 2,
@@ -336,6 +339,7 @@ draw_atlas_settings_and_preview :: proc() {
 			   ) {
 				save_output()
 			}
+
 			if rl.GuiButton(
 				    {
 					   x = left_half_rect.width / 2,
@@ -345,6 +349,9 @@ draw_atlas_settings_and_preview :: proc() {
 				   },
 				   "Save To...",
 			   ) {
+				if output_folder, ok := g_mem.output_folder_path.(string); ok {
+					save_metadata_simple(output_folder)
+				}
 			}
 			elements_height += small_offset * 2
 		}
@@ -467,7 +474,9 @@ open_file_dialog :: proc() {
 		file_path: cstring
 		patterns: []cstring = {"*.png"}
 		if default_path, ok := g_mem.output_folder_path.(string); ok {
-			default_path_filename := strings.concatenate({default_path, os_file_separator, "atlas.png"})
+			default_path_filename := strings.concatenate(
+				{default_path, os_file_separator, "atlas.png"},
+			)
 			default_path_to_save: cstring = strings.clone_to_cstring(default_path_filename)
 			file_path = cstring(
 				diag.save_file_dialog(
@@ -491,9 +500,9 @@ open_file_dialog :: proc() {
 }
 
 clear_atlas_data :: proc() {
-        if metadata, ok := g_mem.atlas_metadata.([dynamic]SpriteAtlasMetadata); ok {
-                delete(metadata)
-                // g_mem.atlas_metadata = nil
-        }
+	if metadata, ok := g_mem.atlas_metadata.([dynamic]SpriteAtlasMetadata); ok {
+		delete(metadata)
+		// g_mem.atlas_metadata = nil
+	}
 	g_mem.atlas_render_has_preview = false
 }
