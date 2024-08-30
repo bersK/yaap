@@ -1,13 +1,12 @@
+package frontend
 
-package game
-
+import generator "../generator"
 import rl "vendor:raylib"
 
-PixelWindowHeight :: 180
+PIXEL_WINDOW_HEIGHT :: 180
 FILE_DIALOG_SIZE :: 1000
 
 scaling: f32 = 2
-w, h: f32
 
 WindowInformation :: struct {
 	w:             f32,
@@ -38,7 +37,7 @@ PackerSettings :: struct {
 	output_odin:         bool,
 }
 
-GameMemory :: struct {
+ApplicationState :: struct {
 	file_dialog_text_buffer:        [FILE_DIALOG_SIZE + 1]u8,
 	is_packing_whole_source_folder: bool,
 	should_open_file_dialog:        bool,
@@ -59,5 +58,7 @@ GameMemory :: struct {
 	should_render_atlas:            bool,
 	atlas_render_has_preview:       bool,
 	atlas_render_size:              i32,
-	atlas_metadata:                 Maybe([dynamic]SpriteAtlasMetadata),
+	atlas_metadata:                 Maybe([dynamic]generator.SpriteAtlasMetadata),
 }
+
+g_mem: ApplicationState

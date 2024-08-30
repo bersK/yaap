@@ -1,7 +1,10 @@
-package utils
+package generator
 
 import "core:fmt"
 import s "core:strings"
+
+// todo(stefan): Simplify this whole flags business,
+// this can be implemented in a simpler fashion
 
 CLIFlagType :: enum {
 	Unknown,
@@ -18,7 +21,7 @@ CLIFlagType :: enum {
 CLI_FLAG_STRINGS := [CLIFlagType][]string {
 	.Unknown                        = {""},
 	.Help                           = {"h", "help"},
-	.InputFiles                     = {"f", "input-files"},
+	.InputFiles                     = {"i", "input-files"},
 	.InputFolder                    = {"d", "input-directory"},
 	.OutputFolder                   = {"o", "out"},
 	.EnableMetadataOutput           = {"m", "export-metadata"},
@@ -30,13 +33,13 @@ CLI_FLAG_STRINGS := [CLIFlagType][]string {
 CLI_FLAG_DESCRIPTIONS := [CLIFlagType]string {
 	.Unknown                        = "Invalid flag",
 	.Help                           = "Prints the help message... hello!",
-	.InputFiles                     = "(real) path the source files for the packer (realpaths only), for multiple files you can provide one string of concateneted paths, separated by a ';'",
-	.InputFolder                    = "(real) path to a folder full of source files. This is an alternative to the -i[,input-files] flag",
-	.OutputFolder                   = "(real) path to the output folder for all the resulting files to be saved to.",
+	.InputFiles                     = "Full path to the source files for the packer, for multiple files you can provide one string of concateneted paths, separated by a ';'",
+	.InputFolder                    = "Full path to a folder full of source files. This is an alternative to the -i[,input-files] flag",
+	.OutputFolder                   = "Full path to the output folder for all the resulting files to be saved to.",
 	.EnableMetadataOutput           = "Whether or not to export metadata (JSON or source files with the offsets for the packer sprites in the atlas)",
-	.ConfigPath                     = "(real) path to a config file (json) that contains string definitions for exporting custom source files. More on this in the docs.",
-	.MetadataJSONOutputPath         = "(real) path for the resulting JSON that will be generated for the atlas. It overrides the name & location in regards to the -o[,output-folder] flag",
-	.SourceCodeOutputPathOutputPath = "(real) path for the resulting source code file that will be generated for the atlas. It overrides the name & location in regards to the -o[,output-folder] flag",
+	.ConfigPath                     = "Full path to a config file (json) that contains string definitions for exporting custom source files. More on this in the docs.",
+	.MetadataJSONOutputPath         = "Full path for the resulting JSON that will be generated for the atlas. It overrides the name & location in regards to the -o[,output-folder] flag",
+	.SourceCodeOutputPathOutputPath = "Full path for the resulting source code file that will be generated for the atlas. It overrides the name & location in regards to the -o[,output-folder] flag",
 }
 
 CLIOutputSettings :: struct {
@@ -83,12 +86,9 @@ print_help :: proc() {
 	for flag in CLIFlagType {
 		if flag == .Unknown do continue
 
-		fmt.printfln(
-			"Flag: -%v,%v \t -- %v",
-			CLI_FLAG_STRINGS[flag][0],
-			CLI_FLAG_STRINGS[flag][1],
-			CLI_FLAG_DESCRIPTIONS[flag],
-		)
+		flag_info := CLI_FLAG_STRINGS[flag]
+		flag_desc := CLI_FLAG_DESCRIPTIONS[flag]
+		fmt.printfln("Flag: -%v,%v \t -- %v", flag_info[0], flag_info[1], flag_desc)
 	}
 }
 

@@ -1,8 +1,9 @@
-package game
+package generator
 
-import ase "./aseprite"
+import ase "../../vendors/aseprite"
 import "core:encoding/json"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import fp "core:path/filepath"
 import "core:slice"
@@ -10,14 +11,11 @@ import "core:strings"
 import rl "vendor:raylib"
 import stbrp "vendor:stb/rect_pack"
 
-import utils "./utils"
-
 when ODIN_OS == .Windows {
-	os_file_separator :: "\\"
+	OS_FILE_SEPARATOR :: "\\"
 } else {
-	os_file_separator :: "/"
+	OS_FILE_SEPARATOR :: "/"
 }
-
 
 CellData :: struct {
 	layer_index: u16,
@@ -40,6 +38,35 @@ SpriteAtlasMetadata :: struct {
 	size:     [2]i32,
 }
 
+SourceCodeGeneratorMetadata :: struct {
+	file_defines:      struct {
+		top:            string,
+		bottom:         string,
+		file_name:      string,
+		file_extension: string,
+	},
+	lanugage_settings: struct {
+		first_class_enum_arrays: bool, // for languages that support creating arrays that contain for each enum value an entry in the enum_data.entry_line: .EnumCase = {array entry}
+	},
+	custom_data_type:  struct {
+		name:             string,
+		type_declaration: string, // contains one param: custom_data_type.name + the rest of the type declaration like braces of the syntax & the type members
+	},
+	enum_data:         struct {
+		name:       string,
+		begin_line: string, // contains one params: enum_data.name
+		entry_line: string,
+		end_line:   string,
+	},
+	array_data:        struct {
+		name:       string,
+		type:       string,
+		begin_line: string, // array begin line contains 2 params in the listed order: array.name, array.type
+		entry_line: string, // array entry contains 5 params in the listed order: cell.name, cell.location.x, cell.location.y, cell.size.x, cell.size.y,
+		end_line:   string,
+	},
+}
+
 unmarshall_aseprite_dir :: proc(
 	path: string,
 	atlas_entries: ^[dynamic]AtlasEntry,
@@ -53,7 +80,7 @@ unmarshall_aseprite_dir :: proc(
 			unmarshall_aseprite_files_file_info(fis, atlas_entries, alloc)
 		}
 	} else {
-		fmt.println("Couldn't open folder: ", path)
+		log.errorf("Couldn't open folder: ", path)
 	}
 }
 
@@ -87,7 +114,7 @@ unmarshall_aseprite_files :: proc(
 		extension := fp.ext(file)
 		if extension != ".aseprite" do continue
 
-		fmt.println("Unmarshalling file: ", file)
+		log.infof("Unmarshalling file: ", file)
 		ase.unmarshal_from_filename(file, &aseprite_document, alloc)
 		atlas_entry := atlas_entry_from_compressed_cells(aseprite_document)
 		atlas_entry.path = file
@@ -97,11 +124,11 @@ unmarshall_aseprite_files :: proc(
 }
 
 /*
-        Goes through all the chunks in an aseprite document & copies the `Com_Image_Cel` cells in a separate image
+    Goes through all the chunks in an aseprite document & copies the `Com_Image_Cel` cells in a separate image
 */
 atlas_entry_from_compressed_cells :: proc(document: ase.Document) -> (atlas_entry: AtlasEntry) {
 	atlas_entry.frames = auto_cast len(document.frames)
-	fmt.println("N Frames: ", len(document.frames))
+	log.infof("N Frames: ", len(document.frames))
 	// NOTE(stefan): Since the expected input for the program is multiple files containing a single sprite
 	// it's probably a safe assumption most of the files will be a single layer with 1 or more frames
 	// which means we can first prod the file for information about how many frames are there and
@@ -110,13 +137,13 @@ atlas_entry_from_compressed_cells :: proc(document: ase.Document) -> (atlas_entr
 	// instead of iterating all layers for each frame
 	// might be even quicker to first get that information an allocate at once the amount of cells we need
 	for frame, frameIdx in document.frames {
-		fmt.printfln("Frame_{0} Chunks: ", frameIdx, len(frame.chunks))
+		log.infof("Frame_{0} Chunks: ", frameIdx, len(frame.chunks))
 		for chunk in frame.chunks {
 			if cel_chunk, ok := chunk.(ase.Cel_Chunk); ok {
 				cel_img, ci_ok := cel_chunk.cel.(ase.Com_Image_Cel)
 				if !ci_ok do continue
 
-				fmt.println(cel_chunk.layer_index)
+				log.info(cel_chunk.layer_index)
 
 				cell := CellData {
 					img = rl.Image {
@@ -134,7 +161,7 @@ atlas_entry_from_compressed_cells :: proc(document: ase.Document) -> (atlas_entr
 			}
 
 			if layer_chunk, ok := chunk.(ase.Layer_Chunk); ok {
-				fmt.println("Layer chunk: ", layer_chunk)
+				log.infof("Layer chunk: ", layer_chunk)
 				append(&atlas_entry.layer_names, layer_chunk.name)
 			}
 		}
@@ -148,7 +175,7 @@ atlas_entry_from_compressed_cells :: proc(document: ase.Document) -> (atlas_entr
 }
 
 /*
-        Takes in a slice of entries, an output texture and offsets (offset_x/y)
+    Takes in a slice of entries, an output texture and offsets (offset_x/y)
 */
 pack_atlas_entries :: proc(
 	entries: []AtlasEntry,
@@ -201,10 +228,10 @@ pack_atlas_entries :: proc(
 	stbrp.init_target(&ctx, atlas.width, atlas.height, &nodes[0], i32(num_entries))
 	res := stbrp.pack_rects(&ctx, &rects[0], i32(num_entries))
 	if res == 1 {
-		fmt.println("Packed everything successfully!")
-		fmt.printfln("Rects: {0}", rects[:])
+		log.info("Packed everything successfully!")
+		log.infof("Rects: {0}", rects[:])
 	} else {
-		fmt.println("Failed to pack everything!")
+		log.error("Failed to pack everything!")
 	}
 
 	for rect, rectIdx in rects {
@@ -228,7 +255,7 @@ pack_atlas_entries :: proc(
 		// note(stefan): drawing the sprite in the atlas in the packed coordinates
 		rl.ImageDraw(atlas, cell.img, src_rect, dst_rect, rl.WHITE)
 
-		fmt.printfln("Src rect: {0}\nDst rect:{1}", src_rect, dst_rect)
+		log.infof("Src rect: {0}\nDst rect:{1}", src_rect, dst_rect)
 	}
 
 	metadata := make([dynamic]SpriteAtlasMetadata, allocator)
@@ -250,7 +277,7 @@ pack_atlas_entries :: proc(
 		}
 		cell_metadata := SpriteAtlasMetadata {
 			name     = cell_name,
-			location = {
+			location =  {
 				auto_cast rect.x + auto_cast offset_x,
 				auto_cast rect.y + auto_cast offset_y,
 			},
@@ -262,53 +289,24 @@ pack_atlas_entries :: proc(
 	return metadata
 }
 
-SourceCodeGeneratorMetadata :: struct {
-	file_defines:      struct {
-		top:            string,
-		bottom:         string,
-		file_name:      string,
-		file_extension: string,
-	},
-	lanugage_settings: struct {
-		first_class_enum_arrays: bool, // for languages that support creating arrays that contain for each enum value an entry in the enum_data.entry_line: .EnumCase = {array entry}
-	},
-	custom_data_type:  struct {
-		name:             string,
-		type_declaration: string, // contains one param: custom_data_type.name + the rest of the type declaration like braces of the syntax & the type members
-	},
-	enum_data:         struct {
-		name:       string,
-		begin_line: string, // contains one params: enum_data.name
-		entry_line: string,
-		end_line:   string,
-	},
-	array_data:        struct {
-		name:       string,
-		type:       string,
-		begin_line: string, // array begin line contains 2 params in the listed order: array.name, array.type
-		entry_line: string, // array entry contains 5 params in the listed order: cell.name, cell.location.x, cell.location.y, cell.size.x, cell.size.y,
-		end_line:   string,
-	},
-}
-
 odin_source_generator_metadata := SourceCodeGeneratorMetadata {
-	file_defines = {
+	file_defines =  {
 		top = "package atlas_bindings\n\n",
 		bottom = "",
 		file_name = "metadata",
 		file_extension = ".odin",
 	},
-	custom_data_type = {
+	custom_data_type =  {
 		name = "AtlasRect",
 		type_declaration = "%v :: struct {{ x, y, w, h: i32 }}\n\n",
 	},
-	enum_data = {
+	enum_data =  {
 		name = "AtlasEnum",
 		begin_line = "%v :: enum {{\n",
 		entry_line = "\t%s,\n",
 		end_line = "}\n\n",
 	},
-	array_data = {
+	array_data =  {
 		name = "ATLAS_SPRITES",
 		type = "[]AtlasRect",
 		begin_line = "%v := %v {{\n",
@@ -320,23 +318,23 @@ odin_source_generator_metadata := SourceCodeGeneratorMetadata {
 
 
 cpp_source_generator_metadata := SourceCodeGeneratorMetadata {
-	file_defines = {
+	file_defines =  {
 		top = "#include <iostream>\n\n",
 		bottom = "",
 		file_name = "metadata",
 		file_extension = ".hpp",
 	},
-	custom_data_type = {
+	custom_data_type =  {
 		name = "AtlasRect",
 		type_declaration = "struct %v {{\n\tint x;\n\tint y;\n\tint w;\n\tint h;\n}};\n\n",
 	},
-	enum_data = {
+	enum_data =  {
 		name = "AtlasEnum",
 		begin_line = "enum %v {{\n",
 		entry_line = "\t%s,\n",
 		end_line = "\n\tCOUNT\n}\n\n",
 	},
-	array_data = {
+	array_data =  {
 		name = "ATLAS_SPRITES",
 		type = "AtlasRect[size_t(AtlasEnum::COUNT)-1]",
 		begin_line = "{1} {0} = {{\n",
@@ -346,9 +344,9 @@ cpp_source_generator_metadata := SourceCodeGeneratorMetadata {
 }
 
 /*
-        Generates a barebones file with the package name "atlas_bindings",
-        the file contains an array of offsets, indexed by an enum.
-        The enum has unique names
+    Generates a barebones file with the package name "atlas_bindings",
+    the file contains an array of offsets, indexed by an enum.
+    The enum has unique names
 */
 generate_odin_enums_and_atlas_offsets_file_sb :: proc(
 	metadata: []SpriteAtlasMetadata,
@@ -389,7 +387,7 @@ generate_odin_enums_and_atlas_offsets_file_sb :: proc(
 	// end offsets array
 	strings.write_string(&sb, "}\n\n")
 
-	fmt.println("\n", strings.to_string(sb))
+	log.info("\n", strings.to_string(sb))
 
 	return sb
 }
@@ -405,26 +403,21 @@ metadata_source_code_generate :: proc(
 	strings.write_string(&sb, codegen.file_defines.top)
 
 	// Introduce the Rect type
-	// strings.write_string(&sb, "AtlasRect :: struct { x, y, w, h: i32 }\n\n")
 	strings.write_string(
 		&sb,
 		fmt.aprintf(codegen.custom_data_type.type_declaration, codegen.custom_data_type.name),
 	)
 	// start enum
-	// strings.write_string(&sb, "AtlasSprite :: enum {\n")
 	strings.write_string(&sb, fmt.aprintf(codegen.enum_data.begin_line, codegen.enum_data.name))
 	{
 		for cell in metadata {
-			// strings.write_string(&sb, fmt.aprintf("\t%s,\n", cell.name))
 			strings.write_string(&sb, fmt.aprintf(codegen.enum_data.entry_line, cell.name))
 		}
 	}
 	// end enum
-	// strings.write_string(&sb, "}\n\n")
 	strings.write_string(&sb, codegen.enum_data.end_line)
 
 	// start offsets array
-	// strings.write_string(&sb, "ATLAS_SPRITES := []AtlasRect {\n")
 	strings.write_string(
 		&sb,
 		fmt.aprintf(
@@ -448,42 +441,46 @@ metadata_source_code_generate :: proc(
 		}
 	}
 	// end offsets array
-	// strings.write_string(&sb, "}\n\n")
+
 	strings.write_string(&sb, codegen.array_data.end_line)
 
 	strings.write_string(&sb, codegen.file_defines.bottom)
 
-	fmt.println("\n", strings.to_string(sb))
+	log.info("\n", strings.to_string(sb))
 
 	return sb
 
 }
 
-save_output :: proc() {
-	output_path, ok := g_mem.output_folder_path.(string)
+save_output :: proc(
+	output_folder_path: Maybe(string),
+	atlas_metadata: Maybe([dynamic]SpriteAtlasMetadata),
+	atlas_render_texture_target: rl.RenderTexture2D,
+) {
+	output_path, ok := output_folder_path.(string)
 	if !ok || output_path == "" {
-		fmt.println("Output path is empty!")
+		log.error("Output path is empty!")
 		return
 	}
 
-	image := rl.LoadImageFromTexture(g_mem.atlas_render_texture_target.texture)
+	image := rl.LoadImageFromTexture(atlas_render_texture_target.texture)
 	rl.ImageFlipVertical(&image)
 
 	cstring_atlas_output_path := strings.clone_to_cstring(
-		strings.concatenate({output_path, os_file_separator, "atlas.png"}),
+		strings.concatenate({output_path, OS_FILE_SEPARATOR, "atlas.png"}),
 	)
 
 	rl.ExportImage(image, cstring_atlas_output_path)
 
-	if metadata, ok := g_mem.atlas_metadata.([dynamic]SpriteAtlasMetadata); ok {
-		fmt.println("Building metadata...")
+	if metadata, ok := atlas_metadata.([dynamic]SpriteAtlasMetadata); ok {
+		log.info("Building metadata...")
 		if json_metadata, jok := json.marshal(metadata); jok == nil {
 			os.write_entire_file(
-				strings.concatenate({output_path, os_file_separator, "metadata.json"}),
+				strings.concatenate({output_path, OS_FILE_SEPARATOR, "metadata.json"}),
 				json_metadata,
 			)
 		} else {
-			fmt.println("Failed to marshall the atlas metadata to a json!")
+			log.error("Failed to marshall the atlas metadata to a json!")
 		}
 
 		// TODO(stefan): Think of a more generic alternative to just straight output to a odin file
@@ -492,14 +489,14 @@ save_output :: proc() {
 		sb := generate_odin_enums_and_atlas_offsets_file_sb(metadata[:])
 		odin_metadata := strings.to_string(sb)
 		ok := os.write_entire_file(
-			strings.concatenate({output_path, os_file_separator, "metadata.odin"}),
+			strings.concatenate({output_path, OS_FILE_SEPARATOR, "metadata.odin"}),
 			transmute([]byte)odin_metadata,
 		)
 		if !ok {
-			fmt.println("Failed to save 'metadata.odin'")
+			log.error("Failed to save 'metadata.odin'")
 		}
 	} else {
-		fmt.println("No metadata to export!")
+		log.error("No metadata to export!")
 	}
 
 }
@@ -509,30 +506,31 @@ save_metadata_simple :: proc(
 	json_file_name: Maybe(string),
 	source_file_name: Maybe(string),
 	source_gen_metadata: Maybe(SourceCodeGeneratorMetadata),
+	atlas_metadata: Maybe([dynamic]SpriteAtlasMetadata),
 ) {
 	json_file_base_name, json_file_name_ok := json_file_name.(string)
 	source_file_base_name, source_file_name_ok := source_file_name.(string)
 
 	if !json_file_name_ok && !source_file_name_ok {
-		fmt.println("Neither a json file name or a source code filename has been provided!")
+		log.error("Neither a json file name or a source code filename has been provided!")
 		return
 	}
 
-	metadata, ok := g_mem.atlas_metadata.([dynamic]SpriteAtlasMetadata);if !ok {
-		fmt.println("No metadata to export!")
+	metadata, ok := atlas_metadata.([dynamic]SpriteAtlasMetadata);if !ok {
+		log.error("No metadata to export!")
 	}
 
-	fmt.println("Building metadata...")
+	log.info("Building metadata...")
 	if json_file_name_ok {
 		if json_metadata, jok := json.marshal(metadata); jok == nil {
 			json_output_path := strings.concatenate(
-				{output_path, os_file_separator, json_file_base_name},
+				{output_path, OS_FILE_SEPARATOR, json_file_base_name},
 			)
 			if ok = os.write_entire_file(json_output_path, json_metadata); !ok {
-				fmt.println("Failed to write json to file: ", json_output_path)
+				log.errorf("Failed to write json to file: ", json_output_path)
 			}
 		} else {
-			fmt.println("Failed to marshall the atlas metadata to a json!")
+			log.error("Failed to marshall the atlas metadata to a json!")
 		}
 	}
 
@@ -544,45 +542,45 @@ save_metadata_simple :: proc(
 
 			source_metadata := strings.to_string(sb)
 			source_output_path := strings.concatenate(
-				{
+				 {
 					output_path,
-					os_file_separator,
+					OS_FILE_SEPARATOR,
 					codegen.file_defines.file_name,
 					codegen.file_defines.file_extension,
 				},
 			)
 			ok := os.write_entire_file(source_output_path, transmute([]byte)source_metadata)
 			if !ok {
-				fmt.println("Failed to save source code to file:", source_output_path)
+				log.errorf("Failed to save source code to file:", source_output_path)
 			}
 		} else {
 			sb := metadata_source_code_generate(metadata[:], odin_source_generator_metadata)
 			odin_metadata := strings.to_string(sb)
 			source_output_path := strings.concatenate(
-				{output_path, os_file_separator, "metadata.odin"},
+				{output_path, OS_FILE_SEPARATOR, "metadata.odin"},
 			)
 
 			ok := os.write_entire_file(source_output_path, transmute([]byte)odin_metadata)
 			if !ok {
-				fmt.println("Failed to save source code to file:", source_output_path)
+				log.errorf("Failed to save source code to file:", source_output_path)
 			}
 		}
 	}
 }
 
 save_metadata :: proc(
-	settings: utils.CLIPackerSettings,
+	settings: CLIPackerSettings,
 	atlas_entries: []AtlasEntry,
 	atlas_metadata: []SpriteAtlasMetadata,
 ) {
-	metadata, ok := settings.metadata.(utils.CLIMetadataSettings);if !ok do return
+	metadata, ok := settings.metadata.(CLIMetadataSettings);if !ok do return
 
 	if json_path, ok := metadata.json_path.(string); ok {
 		json_bytes, jerr := json.marshal(atlas_metadata)
 		if jerr == nil {
 			os.write_entire_file(json_path, json_bytes)
 		} else {
-			fmt.println("Failed to marshall metadata")
+			log.error("Failed to marshall metadata")
 		}
 	}
 	if source_code_path, ok := metadata.source_code_path.(string); ok {

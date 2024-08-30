@@ -1,35 +1,65 @@
-// This file is compiled as part of the `odin.dll` file. It contains the
-// procs that `game.exe` will call, such as:
-//
-// game_init: Sets up the game state
-// game_update: Run once per frame
-// game_shutdown: Shuts down game and frees memory
-// game_memory: Run just before a hot reload, so game.exe has a pointer to the
-//		game's memory.
-// game_hot_reloaded: Run after a hot reload so that the `g_mem` global variable
-//		can be set to whatever pointer it was in the old DLL.
-
-package game
+package frontend
 
 import "core:fmt"
+import "core:log"
 import "core:math"
+import "core:mem"
+import "core:mem/virtual"
+import "core:os"
 import "core:strings"
-import "utils"
 import rl "vendor:raylib"
 
-import diag "dialog"
+import diag "../../vendors/dialog"
+import generator "../generator"
 
-g_mem: ^GameMemory
+main :: proc() {
+	default_allocator := context.allocator
+	tracking_allocator: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&tracking_allocator, default_allocator)
+	context.allocator = mem.tracking_allocator(&tracking_allocator)
 
-game_camera :: proc() -> rl.Camera2D {
-	w = f32(rl.GetScreenWidth())
-	h = f32(rl.GetScreenHeight())
+	mode: int = 0
+	when ODIN_OS == .Linux || ODIN_OS == .Darwin {
+		mode = os.S_IRUSR | os.S_IWUSR | os.S_IRGRP | os.S_IROTH
+	}
 
-	return {zoom = h / PixelWindowHeight, target = {}, offset = {w / 2, h / 2}}
-}
+	logh, logh_err := os.open("log.txt", (os.O_CREATE | os.O_TRUNC | os.O_RDWR), mode)
 
-ui_camera :: proc() -> rl.Camera2D {
-	return {zoom = scaling}
+	if logh_err == os.ERROR_NONE {
+		os.stdout = logh
+		os.stderr = logh
+	}
+
+	logger :=
+		logh_err == os.ERROR_NONE ? log.create_file_logger(logh) : log.create_console_logger()
+	context.logger = logger
+	defer if logh_err == os.ERROR_NONE {
+		log.destroy_file_logger(logger)
+	}
+
+	rl.SetConfigFlags({.WINDOW_RESIZABLE})
+	rl.InitWindow(1400, 800, "YAAP - Yet Another Atlas Packer")
+	defer rl.CloseWindow()
+	rl.SetWindowMinSize(1400, 800)
+
+	for !rl.WindowShouldClose() {
+		update()
+		draw()
+
+		for b in tracking_allocator.bad_free_array {
+			log.error("Bad free at: %v", b.location)
+		}
+
+		clear(&tracking_allocator.bad_free_array)
+
+		free_all(context.temp_allocator)
+	}
+
+	for key, value in tracking_allocator.allocation_map {
+		log.error("%v: Leaked %v bytes\n", value.location, value.size)
+	}
+
+	mem.tracking_allocator_destroy(&tracking_allocator)
 }
 
 update :: proc() {
@@ -39,11 +69,10 @@ update :: proc() {
 	win_info.h = f32(rl.GetScreenHeight())
 	win_info.height_scaled = win_info.h / scaling
 	win_info.width_scaled = win_info.w / scaling
-	w = win_info.w
-	h = win_info.h
 
 	// Update the virtual mouse position (needed for GUI interaction to work properly for instance)
-	rl.SetMouseScale(1 / scaling, 1 / scaling)
+	mouse_scale := 1 / scaling
+	rl.SetMouseScale(mouse_scale, mouse_scale)
 
 	if g_mem.should_open_file_dialog {
 		open_file_dialog()
@@ -65,11 +94,43 @@ draw :: proc() {
 	free_all(context.temp_allocator)
 }
 
+ui_camera :: proc() -> rl.Camera2D {
+	return {zoom = scaling}
+}
+
 draw_screen_ui :: proc() {
 	rl.BeginMode2D(ui_camera())
 	defer rl.EndMode2D()
 
 	draw_atlas_settings_and_preview()
+}
+
+pick_sources :: proc() {
+	g_mem.should_open_file_dialog = true
+	g_mem.source_location_type = .SourceFiles
+}
+
+pick_output :: proc() {
+	g_mem.should_open_file_dialog = true
+	g_mem.source_location_type = .OutputFolder
+}
+
+pack_atlas :: proc() {
+	g_mem.should_render_atlas = true
+}
+
+save :: proc() {
+	generator.save_output(
+		g_mem.output_folder_path,
+		g_mem.atlas_metadata,
+		g_mem.atlas_render_texture_target,
+	)
+}
+
+save_to :: proc() {
+	// if output_folder, ok := g_mem.output_folder_path.(string); ok {
+	// 	generator.save_metadata_simple(output_folder, g_mem.atlas_metadata, nil, nil, nil)
+	// }
 }
 
 draw_screen_target :: proc() {
@@ -78,13 +139,13 @@ draw_screen_target :: proc() {
 	rl.BeginTextureMode(atlas_render_target^)
 	defer rl.EndTextureMode()
 
-	atlas_entries: [dynamic]AtlasEntry
+	atlas_entries: [dynamic]generator.AtlasEntry
 	delete(atlas_entries)
 
 	if files, ok := g_mem.source_files_to_pack.([]string); ok {
-		unmarshall_aseprite_files(files, &atlas_entries)
+		generator.unmarshall_aseprite_files(files, &atlas_entries)
 	} else {
-		fmt.println("No source folder or files set! Can't pack the void!!!")
+		log.error("No source folder or files set! Can't pack the void!!!")
 		g_mem.should_render_atlas = false
 		return
 	}
@@ -97,12 +158,17 @@ draw_screen_target :: proc() {
 	padding_y :=
 		g_mem.packer_settings.pixel_padding_y_int if g_mem.packer_settings.padding_enabled else 0
 
-	g_mem.atlas_metadata = pack_atlas_entries(atlas_entries[:], &atlas, padding_x, padding_y)
+	g_mem.atlas_metadata = generator.pack_atlas_entries(
+		atlas_entries[:],
+		&atlas,
+		padding_x,
+		padding_y,
+	)
 
 	// OpenGL's Y buffer is flipped
 	rl.ImageFlipVertical(&atlas)
 	// rl.UnloadTexture(atlas_render_target.texture)
-	fmt.println("Packed everything!")
+	log.info("Packed everything!")
 	atlas_render_target.texture = rl.LoadTextureFromImage(atlas)
 
 	g_mem.should_render_atlas = false
@@ -113,14 +179,14 @@ draw_atlas_settings_and_preview :: proc() {
 	left_half_rect := rl.Rectangle {
 		x      = 0,
 		y      = 0,
-		width  = auto_cast g_mem.window_info.width_scaled / 3,
-		height = auto_cast g_mem.window_info.height_scaled,
+		width  = cast(f32)g_mem.window_info.width_scaled / 3,
+		height = cast(f32)g_mem.window_info.height_scaled,
 	}
 	right_half_rect := rl.Rectangle {
-		x      = auto_cast g_mem.window_info.width_scaled / 3,
+		x      = cast(f32)g_mem.window_info.width_scaled / 3,
 		y      = 0,
-		width  = auto_cast (g_mem.window_info.width_scaled / 3) * 2,
-		height = auto_cast g_mem.window_info.height_scaled,
+		width  = cast(f32)(g_mem.window_info.width_scaled / 3) * 2,
+		height = cast(f32)g_mem.window_info.height_scaled,
 	}
 	rl.DrawRectangleRec(left_half_rect, rl.WHITE)
 	rl.DrawRectangleRec(right_half_rect, rl.MAROON)
@@ -149,9 +215,9 @@ draw_atlas_settings_and_preview :: proc() {
 	elements_height += small_offset / 2
 
 	@(static)
-	DropdownBox000EditMode: bool
+	dropdown_resolution_edit_mode: bool
 	@(static)
-	DropdownBox000Active: i32
+	dropdown_resolution_mode: i32
 
 	dropdown_rect := rl.Rectangle {
 		x      = small_offset,
@@ -159,20 +225,18 @@ draw_atlas_settings_and_preview :: proc() {
 		width  = left_half_rect.width - small_offset * 2,
 		height = small_offset,
 	}
-
 	// Because we want to render this ontop of everything else, we can just 'defer' it at the end of the draw function
 	defer {
-		if DropdownBox000EditMode {rl.GuiLock()}
+		if dropdown_resolution_edit_mode {rl.GuiLock()}
 
 		if rl.GuiDropdownBox(
 			   dropdown_rect,
 			   "256x;512x;1024x;2048x;4096x",
-			   &DropdownBox000Active,
-			   DropdownBox000EditMode,
+			   &dropdown_resolution_mode,
+			   dropdown_resolution_edit_mode,
 		   ) {
-			DropdownBox000EditMode = !DropdownBox000EditMode
-			fmt.println(DropdownBox000Active)
-			g_mem.atlas_render_size = 256 * auto_cast math.pow(2, f32(DropdownBox000Active))
+			dropdown_resolution_edit_mode = !dropdown_resolution_edit_mode
+			g_mem.atlas_render_size = 256 * auto_cast math.pow(2, f32(dropdown_resolution_mode))
 		}
 		rl.GuiUnlock()
 	}
@@ -183,77 +247,90 @@ draw_atlas_settings_and_preview :: proc() {
 	if SettingsDropdownBoxActive == 0 {
 		padding_settings_y := elements_height
 		{
-			defer rl.GuiGroupBox(
-				 {
-					x = small_offset / 2,
-					y = padding_settings_y,
-					width = left_half_rect.width - small_offset,
+			defer {
+				padding_settings_rect := rl.Rectangle {
+					x      = small_offset / 2,
+					y      = padding_settings_y,
+					width  = left_half_rect.width - small_offset,
 					height = elements_height - padding_settings_y,
-				},
-				"Padding Settings",
-			)
+				}
+				rl.GuiGroupBox(padding_settings_rect, "Padding Settings")
+			}
 			elements_height += small_offset
 
+			enable_padding_rect := rl.Rectangle {
+				x      = small_offset,
+				y      = elements_height,
+				width  = small_offset,
+				height = small_offset,
+			}
 			rl.GuiCheckBox(
-				 {
-					x = small_offset,
-					y = elements_height,
-					width = small_offset,
-					height = small_offset,
-				},
+				enable_padding_rect,
 				"  Enable padding",
 				&g_mem.packer_settings.padding_enabled,
 			)
 			elements_height += small_offset * 2
 
-			if (rl.GuiSpinner(
-					    {
-						   x = small_offset,
-						   y = elements_height,
-						   width = big_offset * 2,
-						   height = small_offset,
-					   },
-					   "",
-					   &g_mem.packer_settings.pixel_padding_x_int,
-					   0,
-					   10,
-					   spinner_edit_mode,
-				   )) >
-			   0 {spinner_edit_mode = !spinner_edit_mode}
-			rl.GuiLabel(
-				 {
-					x = (small_offset * 2) + big_offset * 2,
-					y = elements_height,
-					width = big_offset,
+			// Padding X spinner and label
+			{
+				padding_x_spinner_rect := rl.Rectangle {
+					x      = small_offset,
+					y      = elements_height,
+					width  = big_offset * 2,
 					height = small_offset,
-				},
-				"Padding X",
-			)
+				}
+				padding_x_spinner := rl.GuiSpinner(
+					padding_x_spinner_rect,
+					"",
+					&g_mem.packer_settings.pixel_padding_x_int,
+					0,
+					10,
+					spinner_edit_mode,
+				)
+				if (padding_x_spinner) > 0 {
+					spinner_edit_mode = !spinner_edit_mode
+				}
+				rl.GuiLabel(
+					 {
+						x = (small_offset * 2) + big_offset * 2,
+						y = elements_height,
+						width = big_offset,
+						height = small_offset,
+					},
+					"Padding X",
+				)
+			}
 			elements_height += small_offset * 2
 
-			if (rl.GuiSpinner(
-					    {
-						   x = small_offset,
-						   y = elements_height,
-						   width = big_offset * 2,
-						   height = small_offset,
-					   },
-					   "",
-					   &g_mem.packer_settings.pixel_padding_y_int,
-					   0,
-					   10,
-					   spinner_edit_mode,
-				   )) >
-			   0 {spinner_edit_mode = !spinner_edit_mode}
-			rl.GuiLabel(
-				 {
-					x = (small_offset * 2) + big_offset * 2,
-					y = elements_height,
-					width = big_offset,
+			// Padding Y spinner and label
+			{
+				padding_y_spinner_rect := rl.Rectangle {
+					x      = small_offset,
+					y      = elements_height,
+					width  = big_offset * 2,
 					height = small_offset,
-				},
-				"Padding Y",
-			)
+				}
+				padding_y_spinner := rl.GuiSpinner(
+					padding_y_spinner_rect,
+					"",
+					&g_mem.packer_settings.pixel_padding_y_int,
+					0,
+					10,
+					spinner_edit_mode,
+				)
+				if (padding_y_spinner) > 0 {
+					spinner_edit_mode = !spinner_edit_mode
+				}
+				rl.GuiLabel(
+					 {
+						x = (small_offset * 2) + big_offset * 2,
+						y = elements_height,
+						width = big_offset,
+						height = small_offset,
+					},
+					"Padding Y",
+				)
+			}
 			elements_height += small_offset * 2
 
 		}
@@ -264,94 +341,78 @@ draw_atlas_settings_and_preview :: proc() {
 
 		{
 			actions_label_y := elements_height
-			defer rl.GuiGroupBox(
-				 {
-					x = small_offset / 2,
-					y = actions_label_y,
-					width = left_half_rect.width - small_offset,
+
+			defer {
+				actions_rect := rl.Rectangle {
+					x      = small_offset / 2,
+					y      = actions_label_y,
+					width  = left_half_rect.width - small_offset,
 					height = elements_height - actions_label_y,
-				},
-				"Actions",
-			)
+				}
+				rl.GuiGroupBox(actions_rect, "Actions")
+			}
 			elements_height += small_offset
 
-			if rl.GuiButton(
-				    {
-					   x = small_offset,
-					   y = elements_height,
-					   width = left_half_rect.width / 2 - small_offset,
-					   height = small_offset,
-				   },
-				   "Pick Source(s)",
-			   ) {
-				g_mem.should_open_file_dialog = true
-				g_mem.source_location_type = .SourceFiles
+			pick_sources_rect := rl.Rectangle {
+				x      = small_offset,
+				y      = elements_height,
+				width  = left_half_rect.width / 2 - small_offset,
+				height = small_offset,
+			}
+			if rl.GuiButton(pick_sources_rect, "Pick Source(s)") {
+				pick_sources()
 			}
 
-			if rl.GuiButton(
-				    {
-					   x = left_half_rect.width / 2,
-					   y = elements_height,
-					   width = left_half_rect.width / 2 - small_offset,
-					   height = small_offset,
-				   },
-				   "Pick Output",
-			   ) {
-				g_mem.should_open_file_dialog = true
-				g_mem.source_location_type = .OutputFolder
+			pick_output_rect := rl.Rectangle {
+				x      = left_half_rect.width / 2,
+				y      = elements_height,
+				width  = left_half_rect.width / 2 - small_offset,
+				height = small_offset,
+			}
+			if rl.GuiButton(pick_output_rect, "Pick Output") {
+				pick_output()
 			}
 			elements_height += small_offset * 2
 
-
-			if rl.GuiButton(
-				    {
-					   x = small_offset,
-					   y = elements_height,
-					   width = left_half_rect.width / 2 - small_offset,
-					   height = small_offset,
-				   },
-				   "Pack Atlas",
-			   ) {
-				g_mem.should_render_atlas = true
+			pack_atlas_rect := rl.Rectangle {
+				x      = small_offset,
+				y      = elements_height,
+				width  = left_half_rect.width / 2 - small_offset,
+				height = small_offset,
+			}
+			if rl.GuiButton(pack_atlas_rect, "Pack Atlas") {
+				pack_atlas()
 			}
 
-			if rl.GuiButton(
-				    {
-					   x = left_half_rect.width / 2,
-					   y = elements_height,
-					   width = left_half_rect.width / 2 - small_offset,
-					   height = small_offset,
-				   },
-				   "Clear Atlas",
-			   ) {
+			clear_atlas_rect := rl.Rectangle {
+				x      = left_half_rect.width / 2,
+				y      = elements_height,
+				width  = left_half_rect.width / 2 - small_offset,
+				height = small_offset,
+			}
+			if rl.GuiButton(clear_atlas_rect, "Clear Atlas") {
 				clear_atlas_data()
 			}
 			elements_height += small_offset * 2
 
-			if rl.GuiButton(
-				    {
-					   x = small_offset,
-					   y = elements_height,
-					   width = left_half_rect.width / 2 - small_offset,
-					   height = small_offset,
-				   },
-				   "Save",
-			   ) {
-				save_output()
+			save_rect := rl.Rectangle {
+				x      = small_offset,
+				y      = elements_height,
+				width  = left_half_rect.width / 2 - small_offset,
+				height = small_offset,
+			}
+			if rl.GuiButton(save_rect, "Save") {
+				save()
 			}
 
-			if rl.GuiButton(
-				    {
-					   x = left_half_rect.width / 2,
-					   y = elements_height,
-					   width = left_half_rect.width / 2 - small_offset,
-					   height = small_offset,
-				   },
-				   "Save To...",
-			   ) {
-				if output_folder, ok := g_mem.output_folder_path.(string); ok {
-					save_metadata_simple(output_folder)
-				}
+			save_to_rect := rl.Rectangle {
+				x      = left_half_rect.width / 2,
+				y      = elements_height,
+				width  = left_half_rect.width / 2 - small_offset,
+				height = small_offset,
+			}
+			if rl.GuiButton(save_to_rect, "Save To...") {
+				save_to()
 			}
 			elements_height += small_offset * 2
 		}
@@ -437,9 +498,9 @@ open_file_dialog :: proc() {
 			source_files_to_pack := strings.clone_from_cstring(file_paths_conc, context.allocator)
 			g_mem.source_files_to_pack = strings.split(source_files_to_pack, "|")
 
-			fmt.println(g_mem.source_files_to_pack)
+			log.info(g_mem.source_files_to_pack)
 		} else {
-			fmt.println("No files were selected!")
+			log.error("No files were selected!")
 		}
 
 	case .SourceFolder:
@@ -451,9 +512,9 @@ open_file_dialog :: proc() {
 		)
 		if len(file) > 0 {
 			g_mem.source_location_to_pack = strings.clone_from_cstring(file)
-			fmt.println(g_mem.source_location_to_pack)
+			log.info(g_mem.source_location_to_pack)
 		} else {
-			fmt.println("Got an empty path from the file dialog!")
+			log.error("Got an empty path from the file dialog!")
 		}
 
 	case .OutputFolder:
@@ -465,9 +526,9 @@ open_file_dialog :: proc() {
 		)
 		if len(file) > 0 {
 			g_mem.output_folder_path = strings.clone_from_cstring(file)
-			fmt.println(g_mem.output_folder_path)
+			log.info(g_mem.output_folder_path)
 		} else {
-			fmt.println("Got an empty path from the file dialog!")
+			log.error("Got an empty path from the file dialog!")
 		}
 
 	case .SaveFileAs:
@@ -475,7 +536,7 @@ open_file_dialog :: proc() {
 		patterns: []cstring = {"*.png"}
 		if default_path, ok := g_mem.output_folder_path.(string); ok {
 			default_path_filename := strings.concatenate(
-				{default_path, os_file_separator, "atlas.png"},
+				{default_path, generator.OS_FILE_SEPARATOR, "atlas.png"},
 			)
 			default_path_to_save: cstring = strings.clone_to_cstring(default_path_filename)
 			file_path = cstring(
@@ -491,7 +552,11 @@ open_file_dialog :: proc() {
 			file_path = cstring(diag.save_file_dialog("Save as...", "", 1, &patterns[0], "Atlas"))
 		}
 		if file_path != nil {
-			save_output()
+			generator.save_output(
+				g_mem.output_folder_path,
+				g_mem.atlas_metadata,
+				g_mem.atlas_render_texture_target,
+			)
 		}
 	}
 
@@ -500,9 +565,8 @@ open_file_dialog :: proc() {
 }
 
 clear_atlas_data :: proc() {
-	if metadata, ok := g_mem.atlas_metadata.([dynamic]SpriteAtlasMetadata); ok {
+	if metadata, ok := g_mem.atlas_metadata.([dynamic]generator.SpriteAtlasMetadata); ok {
 		delete(metadata)
-		// g_mem.atlas_metadata = nil
 	}
 	g_mem.atlas_render_has_preview = false
 }

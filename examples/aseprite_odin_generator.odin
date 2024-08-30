@@ -1,42 +1,29 @@
-package generator
+package cli
 
-import ase "../aseprite"
+import ase "../vendors/aseprite"
 import "core:encoding/json"
 import "core:fmt"
-import "core:mem"
 import "core:os"
-import fp "core:path/filepath"
 import "core:slice"
 import s "core:strings"
-import "core:testing"
 
 import rl "vendor:raylib"
 import stbrp "vendor:stb/rect_pack"
 
-import gen ".."
-import utils "../utils"
+import gen "../src/generator"
 
 ATLAS_SIZE :: 512
-IMPORT_PATH :: "./src/aseprite_odin_generator/big.aseprite"
-EXPORT_PATH :: "./src/aseprite_odin_generator/atlas.png"
+IMPORT_PATH :: "./example.aseprite"
+EXPORT_PATH :: "./atlas.png"
 
 main :: proc() {
-	args := utils.parse_arguments(os.args[1:])
-	fmt.println(args)
-
-	if ok := utils.CLIFlagType.Help in args; ok {
-		fmt.println("Help called!")
-		utils.print_help()
-		return
-	}
 
 	ase_file, ase_ok := os.read_entire_file(IMPORT_PATH)
 	if !ase_ok {
 		fmt.panicf("Couldn't load file!")
 	}
 
-	cwd := os.get_current_directory()
-	target_dir := s.concatenate({cwd, "\\src\\aseprite_odin_generator\\"})
+	target_dir := os.get_current_directory()
 
 	atlas: rl.Image = rl.GenImageColor(ATLAS_SIZE, ATLAS_SIZE, rl.BLANK)
 	atlas_entries: [dynamic]gen.AtlasEntry = make([dynamic]gen.AtlasEntry)
@@ -45,13 +32,10 @@ main :: proc() {
 	metadata := gen.pack_atlas_entries(atlas_entries[:], &atlas, 10, 10)
 
 	json_bytes, jerr := json.marshal(metadata)
-	os.write_entire_file("src/aseprite_odin_generator/metadata.json", json_bytes)
+	os.write_entire_file("./metadata.json", json_bytes)
 	sb := gen.metadata_source_code_generate(metadata[:], gen.odin_source_generator_metadata)
 	odin_output_str := s.to_string(sb)
-	os.write_entire_file(
-		"src/aseprite_odin_generator/output.odino",
-		transmute([]byte)odin_output_str,
-	)
+	os.write_entire_file("./output.odin", transmute([]byte)odin_output_str)
 
 	rl.ExportImage(atlas, EXPORT_PATH)
 }
