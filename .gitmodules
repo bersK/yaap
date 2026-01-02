@@ -1,0 +1,3 @@
+[submodule "vendors/odin-aseprite"]
+	path = vendors/odin-aseprite
+	url = git@github.com:blob1807/odin-aseprite.git

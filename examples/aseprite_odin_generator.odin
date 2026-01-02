@@ -1,6 +1,6 @@
 package cli
 
-import ase "../vendors/aseprite"
+import ase "../../vendors/odin-aseprite"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
