@@ -5,10 +5,15 @@ import rl "vendor:raylib"
 
 PIXEL_WINDOW_HEIGHT :: 180
 
-scaling: f32 = 2
+ui_scaling: f32 = 2
 
 @(rodata)
 ATLAS_RENDER_SIZES := []i32{256, 512, 1024, 2048, 4096}
+
+FileDialogType :: enum {
+	SourceFiles,
+	OutputFolder,
+}
 
 WindowInformation :: struct {
 	w:             f32,
@@ -16,16 +21,13 @@ WindowInformation :: struct {
 	width_scaled:  f32,
 	height_scaled: f32,
 }
+window_info: WindowInformation
 
 MonitorInformation :: struct {
 	max_width:  f32,
 	max_height: f32,
 }
-
-FileDialogType :: enum {
-	SourceFiles,
-	OutputFolder,
-}
+monitor_info: MonitorInformation
 
 PackerSettings :: struct {
 	atlas_size_x:        i32,
@@ -36,17 +38,18 @@ PackerSettings :: struct {
 	output_json:         bool,
 	output_odin:         bool,
 }
+packer_settings: PackerSettings
 
-window_info:                    WindowInformation
-monitor_info:                   MonitorInformation
 // Where the output files will be written (atlas.png json output, etc)
-output_folder_path:             Maybe(string)
+output_folder_path: Maybe(string)
 // If a folder was chosen as input - the path
-source_files_to_pack:           Maybe([]string)
-// Packer settings
-packer_settings:                PackerSettings
-atlas_render_texture_target:    rl.RenderTexture2D
-atlas_checked_background:       rl.RenderTexture2D
-atlas_render_has_preview:       bool
-atlas_render_size:              i32
-atlas_metadata:                 Maybe([dynamic]generator.SpriteAtlasMetadata)
+source_files_to_pack: Maybe([]string)
+
+Atlas :: struct {
+	render_texture_target: rl.RenderTexture2D,
+	checked_background:    rl.RenderTexture2D,
+	render_has_preview:    bool,
+	render_size:           i32,
+	metadata:              Maybe([dynamic]generator.SpriteAtlasMetadata),
+}
+atlas: Atlas
