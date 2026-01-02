@@ -4,9 +4,11 @@ import generator "../generator"
 import rl "vendor:raylib"
 
 PIXEL_WINDOW_HEIGHT :: 180
-FILE_DIALOG_SIZE :: 1000
 
 scaling: f32 = 2
+
+@(rodata)
+ATLAS_RENDER_SIZES := []i32{256, 512, 1024, 2048, 4096}
 
 WindowInformation :: struct {
 	w:             f32,
@@ -22,9 +24,7 @@ MonitorInformation :: struct {
 
 FileDialogType :: enum {
 	SourceFiles,
-	SourceFolder,
 	OutputFolder,
-	SaveFileAs,
 }
 
 PackerSettings :: struct {
@@ -37,28 +37,16 @@ PackerSettings :: struct {
 	output_odin:         bool,
 }
 
-ApplicationState :: struct {
-	file_dialog_text_buffer:        [FILE_DIALOG_SIZE + 1]u8,
-	is_packing_whole_source_folder: bool,
-	should_open_file_dialog:        bool,
-	window_info:                    WindowInformation,
-	monitor_info:                   MonitorInformation,
-	// Where the output files will be written (atlas.png, json output, etc)
-	output_folder_path:             Maybe(string),
-	// If files were chosen as input - their paths
-	source_location_to_pack:        Maybe(string),
-	// If a folder was chosen as input - the path
-	source_files_to_pack:           Maybe([]string),
-	// What type of file dialog to open
-	source_location_type:           FileDialogType,
-	// Packer settings
-	packer_settings:                PackerSettings,
-	atlas_render_texture_target:    rl.RenderTexture2D,
-	atlas_checked_background:       rl.RenderTexture2D,
-	should_render_atlas:            bool,
-	atlas_render_has_preview:       bool,
-	atlas_render_size:              i32,
-	atlas_metadata:                 Maybe([dynamic]generator.SpriteAtlasMetadata),
-}
-
-g_mem: ApplicationState
+window_info:                    WindowInformation
+monitor_info:                   MonitorInformation
+// Where the output files will be written (atlas.png json output, etc)
+output_folder_path:             Maybe(string)
+// If a folder was chosen as input - the path
+source_files_to_pack:           Maybe([]string)
+// Packer settings
+packer_settings:                PackerSettings
+atlas_render_texture_target:    rl.RenderTexture2D
+atlas_checked_background:       rl.RenderTexture2D
+atlas_render_has_preview:       bool
+atlas_render_size:              i32
+atlas_metadata:                 Maybe([dynamic]generator.SpriteAtlasMetadata)

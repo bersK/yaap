@@ -182,28 +182,27 @@ pack_atlas_entries :: proc(
 	atlas: ^rl.Image,
 	offset_x: i32,
 	offset_y: i32,
-	allocator := context.allocator,
 ) -> [dynamic]SpriteAtlasMetadata {
 	assert(atlas.width != 0, "Atlas width shouldn't be 0!")
 	assert(atlas.height != 0, "Atlas height shouldn't be 0!")
 
-	all_cell_images := make([dynamic]rl.Image, allocator) // it's fine to store it like this, rl.Image just stores a pointer to the data
+	all_cell_images := make([dynamic]rl.Image) // it's fine to store it like this, rl.Image just stores a pointer to the data
 	for &entry in entries {
 		for cell in entry.cells {
 			append(&all_cell_images, cell.img)
 		}
-		entry.layer_cell_count = make([dynamic]i32, len(entry.cells), allocator)
+		entry.layer_cell_count = make([dynamic]i32, len(entry.cells))
 	}
 
 	num_entries := len(all_cell_images)
-	nodes := make([]stbrp.Node, num_entries, allocator)
-	rects := make([]stbrp.Rect, num_entries, allocator)
+	nodes := make([]stbrp.Node, num_entries)
+	rects := make([]stbrp.Rect, num_entries)
 
 	EntryAndCell :: struct {
 		entry:         ^AtlasEntry,
 		cell_of_entry: ^CellData,
 	}
-	rect_idx_to_entry_and_cell := make(map[int]EntryAndCell, 100, allocator)
+	rect_idx_to_entry_and_cell := make(map[int]EntryAndCell, 100)
 
 	// Set the custom IDs
 	cellIdx: int
@@ -241,15 +240,15 @@ pack_atlas_entries :: proc(
 		src_rect := rl.Rectangle {
 			x      = 0,
 			y      = 0,
-			width  = auto_cast cell.img.width,
-			height = auto_cast cell.img.height,
+			width  = f32(cell.img.width),
+			height = f32(cell.img.height),
 		}
 
 		dst_rect := rl.Rectangle {
-			auto_cast rect.x + auto_cast offset_x,
-			auto_cast rect.y + auto_cast offset_y,
-			auto_cast cell.img.width,
-			auto_cast cell.img.height,
+			f32(i32(rect.x) + offset_x),
+			f32(i32(rect.y) + offset_y),
+			f32(cell.img.width),
+			f32(cell.img.height),
 		}
 
 		// note(stefan): drawing the sprite in the atlas in the packed coordinates
@@ -258,7 +257,7 @@ pack_atlas_entries :: proc(
 		log.infof("Src rect: {0}\nDst rect:{1}", src_rect, dst_rect)
 	}
 
-	metadata := make([dynamic]SpriteAtlasMetadata, allocator)
+	metadata := make([dynamic]SpriteAtlasMetadata)
 	for rect, rectIdx in rects {
 		entry_and_cell := rect_idx_to_entry_and_cell[auto_cast rectIdx]
 		entry := entry_and_cell.entry
@@ -267,10 +266,9 @@ pack_atlas_entries :: proc(
 		cell_name: string
 		if entry.layer_cell_count[cell.layer_index] > 1 {
 			cell_name = fmt.aprintf(
-				"{0}_%d",
+				"{0}_{1}",
 				entry.layer_names[cell.layer_index],
 				cell.frame_index,
-				allocator,
 			)
 		} else {
 			cell_name = entry.layer_names[cell.layer_index]
@@ -278,8 +276,8 @@ pack_atlas_entries :: proc(
 		cell_metadata := SpriteAtlasMetadata {
 			name     = cell_name,
 			location = {
-				auto_cast rect.x + auto_cast offset_x,
-				auto_cast rect.y + auto_cast offset_y,
+				i32(rect.x) + offset_x,
+				i32(rect.y) + offset_y,
 			},
 			size     = {auto_cast cell.img.width, auto_cast cell.img.height},
 		}
@@ -308,7 +306,7 @@ odin_source_generator_metadata := SourceCodeGeneratorMetadata {
 	},
 	array_data = {
 		name = "ATLAS_SPRITES",
-		type = "[]AtlasRect",
+		type = "[AtlasSprite]AtlasRect",
 		begin_line = "%v := %v {{\n",
 		entry_line = "\t.%v = {{ x = %v, y = %v, w = %v, h = %v }},\n",
 		end_line = "}\n\n",
@@ -369,7 +367,7 @@ generate_odin_enums_and_atlas_offsets_file_sb :: proc(
 
 	// start offsets array
 	// todo(stefan): the name of the array can be based on the output name?
-	strings.write_string(&sb, "ATLAS_SPRITES := []AtlasRect {\n")
+	strings.write_string(&sb, "ATLAS_SPRITES := [AtlasSprite]AtlasRect {\n")
 	{
 		entry: string
 		for cell in metadata {
