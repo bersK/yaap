@@ -41,15 +41,15 @@ PackerSettings :: struct {
 packer_settings: PackerSettings
 
 // Where the output files will be written (atlas.png json output, etc)
-output_folder_path: Maybe(string)
+output_folder_path: string
 // If a folder was chosen as input - the path
-source_files_to_pack: Maybe([]string)
+source_files_to_pack: []string
 
 Atlas :: struct {
 	render_texture_target: rl.RenderTexture2D,
 	checked_background:    rl.RenderTexture2D,
 	render_has_preview:    bool,
 	render_size:           i32,
-	metadata:              Maybe([dynamic]generator.SpriteAtlasMetadata),
+	metadata:              [dynamic]generator.SpriteAtlasMetadata,
 }
 atlas: Atlas

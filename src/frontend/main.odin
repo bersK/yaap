@@ -55,6 +55,9 @@ init :: proc() {
 }
 
 cleanup :: proc() {
+	delete(atlas.metadata)
+	delete(output_folder_path)
+	delete(source_files_to_pack)
 	log.info("Bye")
 	rl.CloseWindow()
 }
@@ -113,10 +116,17 @@ pack_atlas_and_render :: proc() {
 	defer rl.EndTextureMode()
 
 	atlas_entries: [dynamic]generator.AtlasEntry
-	delete(atlas_entries)
+	defer {
+		for entry in atlas_entries {
+			delete(entry.cells)
+			delete(entry.layer_cell_count)
+			delete(entry.layer_names)
+		}
+		delete(atlas_entries)
+	}
 
-	if files, ok := source_files_to_pack.([]string); ok {
-		generator.unmarshall_aseprite_files(files, &atlas_entries)
+	if len(source_files_to_pack) > 0 {
+		generator.unmarshall_aseprite_files(source_files_to_pack, &atlas_entries)
 	} else {
 		log.error("No source folder or files set! Can't pack the void!!!")
 		should_pack_atlas_and_render = false
@@ -128,6 +138,7 @@ pack_atlas_and_render :: proc() {
 	padding_x := packer_settings.pixel_padding_x_int if packer_settings.padding_enabled else 0
 	padding_y := packer_settings.pixel_padding_y_int if packer_settings.padding_enabled else 0
 
+	delete(atlas.metadata)
 	atlas.metadata = generator.pack_atlas_entries(
 		atlas_entries[:],
 		&atlas_img,
@@ -439,12 +450,9 @@ open_file_dialog :: proc(dialog_type: FileDialogType) {
 	case .SourceFiles:
 		// `open_file_dialog` returns a single cstring with one or more paths divided by a separator ('|'),
 		// https://github.com/native-toolkit/libtinyfiledialogs/blob/master/tinyfiledialogs.c#L2706
-		file_paths_conc := cstring(
-			diag.open_file_dialog("Select source files", nil, 0, nil, "", 1),
-		)
-		if len(file_paths_conc) > 0 {
+		source_files, ok := diag.open_file_dialog("Select source files", {}, 0, {}, "", 1)
+		if len(source_files) > 0 {
 			// todo(stefan): We're assuming the filepaths returned libtinydialog are valid...
-			source_files := strings.clone_from_cstring(file_paths_conc, context.allocator)
 			source_files_to_pack = strings.split(source_files, "|")
 
 			log.info(source_files_to_pack)
@@ -453,10 +461,10 @@ open_file_dialog :: proc(dialog_type: FileDialogType) {
 		}
 
 	case .OutputFolder:
-		file := cstring(diag.select_folder_dialog("Select source folder", nil))
-		if len(file) > 0 {
-			output_folder_path = strings.clone_from_cstring(file)
-			log.info(output_folder_path)
+		file, ok := diag.select_folder_dialog("Select source folder", {})
+		if len(file) > 0 && ok {
+			output_folder_path = file
+			log.info(file)
 		} else {
 			log.error("Got an empty path from the file dialog!")
 		}
@@ -464,9 +472,7 @@ open_file_dialog :: proc(dialog_type: FileDialogType) {
 }
 
 clear_atlas_data :: proc() {
-	if metadata, ok := atlas.metadata.([dynamic]generator.SpriteAtlasMetadata); ok {
-		delete(metadata)
-	}
+	delete(atlas.metadata)
 	atlas.render_has_preview = false
 }
 

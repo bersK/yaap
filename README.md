@@ -6,8 +6,10 @@ Yet-Another-Atlas-Packer by bersK (Stefan Stefanov)
 > [!IMPORTANT]  
 > Pull this repo with `--recursive`, the `odin-aseprite` library is pulled in as a submodule.
 
-* At least odin compiler version `dev-2025-07:204edd0fc`
-* Build the `libtinyfiledialog` library in the `vendors/dialog` fold
+At least odin compiler version `dev-2025-07:204edd0fc`
+
+Since we need to download/compile some 3rd party dependencies in the vendors folder we need to call
+`scripts/setup.[sh|bat]` to compile libtinydialog & download the already compiled `clay` binaries and bindings.
 
 ## Description
 > [!NOTE]  

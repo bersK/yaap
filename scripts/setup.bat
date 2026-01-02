@@ -12,3 +12,9 @@ copy %ODIN_ROOT%\vendor\raylib\windows\raylib.dll build\raylib.dll
 pushd vendors\dialog
 call .\build.bat
 popd
+
+pushd vendors
+curl.exe --output clay.zip --url https://github.com/nicbarker/clay/releases/download/v0.14/clay-odin.zip
+@REM Apparently available on Win10 since build 17063 - https://superuser.com/a/1473255
+tar -xf .\clay.zip
+popd

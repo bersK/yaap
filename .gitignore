@@ -1,17 +1,10 @@
-*.exe
-*.sublime-workspace
 *.pdb
 *.raddbgi
-*.dll
-*.exp
-*.lib
-log.txt
-*.bin
-*.dylib
-*.so
-*.dSYM
-*.a
 linux
+
+# gets automagically downloaded through scripts/setup.sh
+vendors/clay-odin
+vendors/clay-odin.zip
 
 build/
 build_generator/

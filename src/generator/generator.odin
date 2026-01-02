@@ -99,7 +99,6 @@ unmarshall_aseprite_files_file_info :: proc(
 	}
 
 	unmarshall_aseprite_files(paths[:], atlas_entries, alloc)
-
 }
 
 unmarshall_aseprite_files :: proc(
@@ -114,7 +113,7 @@ unmarshall_aseprite_files :: proc(
 		extension := fp.ext(file)
 		if extension != ".aseprite" do continue
 
-		log.infof("Unmarshalling file: ", file)
+		log.info("Unmarshalling file:", file)
 		ase.unmarshal_from_filename(&aseprite_document, file)
 		atlas_entry := atlas_entry_from_compressed_cells(aseprite_document)
 		atlas_entry.path = file
@@ -137,7 +136,7 @@ atlas_entry_from_compressed_cells :: proc(document: ase.Document) -> (atlas_entr
 	// instead of iterating all layers for each frame
 	// might be even quicker to first get that information an allocate at once the amount of cells we need
 	for frame, frameIdx in document.frames {
-		log.infof("Frame_{0} Chunks: ", frameIdx, len(frame.chunks))
+		log.infof("Frame_{0} Chunks: {1}", frameIdx, len(frame.chunks))
 		for chunk in frame.chunks {
 			if cel_chunk, ok := chunk.(ase.Cel_Chunk); ok {
 				cel_img, ci_ok := cel_chunk.cel.(ase.Com_Image_Cel)
@@ -161,7 +160,7 @@ atlas_entry_from_compressed_cells :: proc(document: ase.Document) -> (atlas_entr
 			}
 
 			if layer_chunk, ok := chunk.(ase.Layer_Chunk); ok {
-				log.infof("Layer chunk: ", layer_chunk)
+				log.info("Layer chunk:", layer_chunk)
 				append(&atlas_entry.layer_names, layer_chunk.name)
 			}
 		}
@@ -187,6 +186,7 @@ pack_atlas_entries :: proc(
 	assert(atlas.height != 0, "Atlas height shouldn't be 0!")
 
 	all_cell_images := make([dynamic]rl.Image) // it's fine to store it like this, rl.Image just stores a pointer to the data
+	defer delete(all_cell_images)
 	for &entry in entries {
 		for cell in entry.cells {
 			append(&all_cell_images, cell.img)
@@ -197,12 +197,15 @@ pack_atlas_entries :: proc(
 	num_entries := len(all_cell_images)
 	nodes := make([]stbrp.Node, num_entries)
 	rects := make([]stbrp.Rect, num_entries)
+	defer delete(nodes)
+	defer delete(rects)
 
 	EntryAndCell :: struct {
 		entry:         ^AtlasEntry,
 		cell_of_entry: ^CellData,
 	}
 	rect_idx_to_entry_and_cell := make(map[int]EntryAndCell, 100)
+	defer delete(rect_idx_to_entry_and_cell)
 
 	// Set the custom IDs
 	cellIdx: int
@@ -275,10 +278,7 @@ pack_atlas_entries :: proc(
 		}
 		cell_metadata := SpriteAtlasMetadata {
 			name     = cell_name,
-			location = {
-				i32(rect.x) + offset_x,
-				i32(rect.y) + offset_y,
-			},
+			location = {i32(rect.x) + offset_x, i32(rect.y) + offset_y},
 			size     = {auto_cast cell.img.width, auto_cast cell.img.height},
 		}
 		append(&metadata, cell_metadata)
@@ -451,17 +451,16 @@ metadata_source_code_generate :: proc(
 }
 
 save_output :: proc(
-	output_folder_path: Maybe(string),
-	atlas_metadata: Maybe([dynamic]SpriteAtlasMetadata),
-	atlas_render_texture_target: rl.RenderTexture2D,
+	output_path: string,
+	metadata: [dynamic]SpriteAtlasMetadata,
+	render_texture_target: rl.RenderTexture2D,
 ) {
-	output_path, ok := output_folder_path.(string)
-	if !ok || output_path == "" {
+	if len(output_path) == 0 {
 		log.error("Output path is empty!")
 		return
 	}
 
-	image := rl.LoadImageFromTexture(atlas_render_texture_target.texture)
+	image := rl.LoadImageFromTexture(render_texture_target.texture)
 	rl.ImageFlipVertical(&image)
 
 	cstring_atlas_output_path := strings.clone_to_cstring(
@@ -470,13 +469,17 @@ save_output :: proc(
 
 	rl.ExportImage(image, cstring_atlas_output_path)
 
-	if metadata, ok := atlas_metadata.([dynamic]SpriteAtlasMetadata); ok {
+	if len(metadata) > 0 {
 		log.info("Building metadata...")
 		if json_metadata, jok := json.marshal(metadata); jok == nil {
 			os.write_entire_file(
-				strings.concatenate({output_path, OS_FILE_SEPARATOR, "metadata.json"}),
+				strings.concatenate(
+					{output_path, OS_FILE_SEPARATOR, "metadata.json"},
+					context.temp_allocator,
+				),
 				json_metadata,
 			)
+			delete(json_metadata)
 		} else {
 			log.error("Failed to marshall the atlas metadata to a json!")
 		}
@@ -485,9 +488,13 @@ save_output :: proc(
 		// maybe supply a config.json that defines the start, end, line by line entry and enum format strings
 		// this way you can essentially support any language
 		sb := generate_odin_enums_and_atlas_offsets_file_sb(metadata[:])
+		defer strings.builder_destroy(&sb)
 		odin_metadata := strings.to_string(sb)
 		ok := os.write_entire_file(
-			strings.concatenate({output_path, OS_FILE_SEPARATOR, "metadata.odin"}),
+			strings.concatenate(
+				{output_path, OS_FILE_SEPARATOR, "metadata.odin"},
+				context.temp_allocator,
+			),
 			transmute([]byte)odin_metadata,
 		)
 		if !ok {
@@ -537,6 +544,7 @@ save_metadata_simple :: proc(
 		// if src_gen_metadata
 		if codegen, cok := source_gen_metadata.(SourceCodeGeneratorMetadata); cok {
 			sb := metadata_source_code_generate(metadata[:], codegen)
+			defer strings.builder_destroy(&sb)
 
 			source_metadata := strings.to_string(sb)
 			source_output_path := strings.concatenate(
@@ -553,6 +561,7 @@ save_metadata_simple :: proc(
 			}
 		} else {
 			sb := metadata_source_code_generate(metadata[:], odin_source_generator_metadata)
+			defer strings.builder_destroy(&sb)
 			odin_metadata := strings.to_string(sb)
 			source_output_path := strings.concatenate(
 				{output_path, OS_FILE_SEPARATOR, "metadata.odin"},
